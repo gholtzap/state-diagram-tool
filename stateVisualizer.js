@@ -1,3 +1,97 @@
+// Records the canvas calls used to draw a diagram and writes them as SVG.
+class SvgDrawing {
+    constructor(measureContext) {
+        this.measureContext = measureContext;
+        this.elements = [];
+        this.path = '';
+        this.bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+        this.fillStyle = '#000';
+        this.strokeStyle = '#000';
+        this.lineWidth = 1;
+        this.font = '';
+        this.textAlign = 'start';
+        this.textBaseline = 'alphabetic';
+    }
+
+    include(x, y, margin = 0) {
+        this.bounds.minX = Math.min(this.bounds.minX, x - margin);
+        this.bounds.minY = Math.min(this.bounds.minY, y - margin);
+        this.bounds.maxX = Math.max(this.bounds.maxX, x + margin);
+        this.bounds.maxY = Math.max(this.bounds.maxY, y + margin);
+    }
+
+    beginPath() {
+        this.path = '';
+    }
+
+    moveTo(x, y) {
+        this.include(x, y);
+        this.path += `M${x} ${y}`;
+    }
+
+    lineTo(x, y) {
+        this.include(x, y);
+        this.path += `L${x} ${y}`;
+    }
+
+    quadraticCurveTo(controlX, controlY, x, y) {
+        this.include((controlX + x) / 2, (controlY + y) / 2);
+        this.include(x, y);
+        this.path += `Q${controlX} ${controlY} ${x} ${y}`;
+    }
+
+    // Diagrams only draw full circles
+    arc(x, y, radius) {
+        this.include(x, y, radius);
+        this.path += `M${x - radius} ${y}a${radius} ${radius} 0 1 0 ${radius * 2} 0a${radius} ${radius} 0 1 0 ${-radius * 2} 0`;
+    }
+
+    setLineDash() {}
+
+    fill() {
+        this.elements.push(`<path d="${this.path}" fill="${this.fillStyle}"/>`);
+    }
+
+    stroke() {
+        this.elements.push(`<path d="${this.path}" fill="none" stroke="${this.strokeStyle}" stroke-width="${this.lineWidth}"/>`);
+    }
+
+    fillRect(x, y, width, height) {
+        this.include(x, y);
+        this.include(x + width, y + height);
+        this.elements.push(`<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="${this.fillStyle}"/>`);
+    }
+
+    measureText(text) {
+        this.measureContext.font = this.font;
+        return this.measureContext.measureText(text);
+    }
+
+    fillText(text, x, y) {
+        const width = this.measureText(text).width;
+        this.include(x - width / 2, y - 10);
+        this.include(x + width / 2, y + 10);
+        const anchor = this.textAlign === 'center' ? 'middle' : 'start';
+        const baseline = this.textBaseline === 'middle' ? 'central' : 'auto';
+        this.elements.push(`<text x="${x}" y="${y}" fill="${this.fillStyle}" text-anchor="${anchor}" dominant-baseline="${baseline}" style="font: ${this.escape(this.font)}">${this.escape(text)}</text>`);
+    }
+
+    escape(text) {
+        return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    toString(background, padding = 20) {
+        const x = this.bounds.minX - padding;
+        const y = this.bounds.minY - padding;
+        const width = this.bounds.maxX - this.bounds.minX + padding * 2;
+        const height = this.bounds.maxY - this.bounds.minY + padding * 2;
+        return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${x} ${y} ${width} ${height}">`
+            + `<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="${background}"/>`
+            + this.elements.join('')
+            + '</svg>';
+    }
+}
+
 class StateVisualizer {
     constructor(canvasId) {
         this.canvas = document.getElementById(canvasId);
@@ -35,7 +129,8 @@ class StateVisualizer {
         this.justFinishedSelection = false; // Flag to prevent immediate state creation after selection
         this.dragStarted = false; // Flag to track if we actually started dragging
         this.minDragDistance = 5; // Minimum pixels to consider it a drag operation
-        this.lastMouseUpTime = 0; // Track when mouse was last released
+        this.clickDismisses = false; // The current click only closes an editor or menu, or clears a selection
+        this.openMenu = null;
         
         // Current mouse position for hotkey operations
         this.currentMousePos = { x: 0, y: 0 };
@@ -83,6 +178,12 @@ class StateVisualizer {
 
         const clickedState = this.getStateAt(x, y);
         const clickedTransition = this.getTransitionAt(x, y);
+        
+        const wasEditing = Boolean(this.editInput || this.stateEditInput);
+        this.finishEditing();
+        this.finishStateEditing();
+        this.clickDismisses = this.mode === 'view' && !clickedState && !clickedTransition
+            && (wasEditing || this.selectedElements.size > 0 || document.body.contains(this.openMenu));
         
         if (clickedState && this.mode === 'view') {
             // Check if state is already selected for group dragging
@@ -163,7 +264,6 @@ class StateVisualizer {
             this.dragStarted = false;
             this.canvas.style.cursor = 'crosshair';
             this.draw();
-            this.lastMouseUpTime = Date.now(); // Track mouse up time
             return;
         }
         
@@ -342,9 +442,7 @@ class StateVisualizer {
         // Don't handle click if we just finished dragging, rectangle selecting, or just finished selection
         if (this.isDragging || this.isRectangleSelecting || this.justFinishedSelection) return;
         
-        // Add a small delay check to prevent clicks immediately after mouse operations
-        const timeSinceMouseUp = Date.now() - this.lastMouseUpTime;
-        if (timeSinceMouseUp < 10) return; // 10ms delay
+        if (this.isAnimating || this.clickDismisses) return;
         
         const mousePos = this.getMousePosition(event);
         const x = mousePos.x;
@@ -798,11 +896,13 @@ class StateVisualizer {
     }
 
     cleanupEditor() {
-        if (this.editInput) {
-            document.body.removeChild(this.editInput);
-            this.editInput = null;
-        }
+        // Forget the editor first: removing a focused input fires blur, which finishes the edit
+        const input = this.editInput;
+        this.editInput = null;
         this.editingTransition = null;
+        if (input) {
+            input.remove();
+        }
     }
 
     showStateMenu(state, x, y) {
@@ -871,6 +971,7 @@ class StateVisualizer {
         menu.appendChild(editLabel);
 
         document.body.appendChild(menu);
+        this.openMenu = menu;
 
         // Remove menu when clicking elsewhere
         setTimeout(() => {
@@ -1147,6 +1248,7 @@ class StateVisualizer {
     async animateString(inputString, automatonType = 'dfa') {
         if (this.isAnimating) return;
         
+        this.showAnimationResult('');
         this.isAnimating = true;
         this.currentAnimationStep = 0;
         this.animationPath = [];
@@ -1165,7 +1267,7 @@ class StateVisualizer {
         const name = inputString === '' ? 'ε (empty)' : `"${inputString}"`;
         let currentState = this.startState;
         if (!currentState) {
-            this.updateStatus('No start state defined!');
+            this.reportAnimationResult('No start state defined!');
             return;
         }
 
@@ -1185,7 +1287,7 @@ class StateVisualizer {
             );
             
             if (!transition) {
-                this.updateStatus(`❌ No transition from ${currentState.label} on symbol "${symbol}". String rejected!`);
+                this.reportAnimationResult(`❌ No transition from ${currentState.label} on symbol "${symbol}". String rejected!`);
                 return;
             }
             
@@ -1205,7 +1307,7 @@ class StateVisualizer {
         
         // Check if final state is accepting
         const isAccepted = currentState.isAccept;
-        this.updateStatus(
+        this.reportAnimationResult(
             isAccepted 
                 ? `✅ String ${name} accepted! Ended in accept state ${currentState.label}` 
                 : `❌ String ${name} rejected! Ended in non-accept state ${currentState.label}`
@@ -1216,7 +1318,7 @@ class StateVisualizer {
         const name = inputString === '' ? 'ε (empty)' : `"${inputString}"`;
         let currentStates = new Set([this.startState]);
         if (!this.startState) {
-            this.updateStatus('No start state defined!');
+            this.reportAnimationResult('No start state defined!');
             return;
         }
 
@@ -1243,7 +1345,7 @@ class StateVisualizer {
             }
             
             if (nextStates.size === 0) {
-                this.updateStatus(`❌ No transitions from current states on symbol "${symbol}". String rejected!`);
+                this.reportAnimationResult(`❌ No transitions from current states on symbol "${symbol}". String rejected!`);
                 return;
             }
             
@@ -1259,7 +1361,7 @@ class StateVisualizer {
         
         // Check if any final state is accepting
         const isAccepted = Array.from(currentStates).some(state => state.isAccept);
-        this.updateStatus(
+        this.reportAnimationResult(
             isAccepted 
                 ? `✅ String ${name} accepted! At least one final state is accepting` 
                 : `❌ String ${name} rejected! No final state is accepting`
@@ -1380,9 +1482,23 @@ class StateVisualizer {
     }
 
     exportAsSVG() {
-        // This would require a more complex implementation
-        // For now, we'll export as PNG
-        this.exportAsPNG();
+        const canvasContext = this.ctx;
+        const drawing = new SvgDrawing(canvasContext);
+        canvasContext.save();
+        this.ctx = drawing;
+        try {
+            this.transitions.forEach(transition => this.drawTransition(transition));
+            this.states.forEach(state => this.drawState(state));
+        } finally {
+            this.ctx = canvasContext;
+            canvasContext.restore();
+        }
+
+        const blob = new Blob([drawing.toString('#1f1f1f')], { type: 'image/svg+xml' });
+        const link = document.createElement('a');
+        link.download = 'state-diagram.svg';
+        link.href = URL.createObjectURL(blob);
+        link.click();
     }
 
     exportAsJSON() {
@@ -1443,6 +1559,19 @@ class StateVisualizer {
             this.updateStatus('Diagram imported successfully');
         } catch (error) {
             this.updateStatus('Error importing diagram: ' + error.message);
+        }
+    }
+
+    // Shows the verdict over the canvas as well as in the Status panel
+    reportAnimationResult(message) {
+        this.updateStatus(message);
+        this.showAnimationResult(message);
+    }
+
+    showAnimationResult(message) {
+        const resultElement = document.getElementById('animation-result');
+        if (resultElement) {
+            resultElement.textContent = message;
         }
     }
 
@@ -1949,11 +2078,13 @@ class StateVisualizer {
     }
 
     cleanupStateEditor() {
-        if (this.stateEditInput) {
-            document.body.removeChild(this.stateEditInput);
-            this.stateEditInput = null;
-        }
+        // Forget the editor first: removing a focused input fires blur, which finishes the edit
+        const input = this.stateEditInput;
+        this.stateEditInput = null;
         this.editingState = null;
+        if (input) {
+            input.remove();
+        }
     }
 
     drawSelectionRectangle() {
@@ -2138,6 +2269,7 @@ class StateVisualizer {
     }
 
     recordChange(stateBeforeChange) {
+        this.showAnimationResult('');
         this.undoStack.push(stateBeforeChange);
         this.redoStack = [];
         if (this.undoStack.length > this.maxHistorySize) {
@@ -2172,6 +2304,7 @@ class StateVisualizer {
     }
 
     restoreState(savedState) {
+        this.showAnimationResult('');
         // Clear current state
         this.states = [];
         this.transitions = [];
@@ -2496,6 +2629,7 @@ class StateVisualizer {
         }
 
         document.body.appendChild(menu);
+        this.openMenu = menu;
 
         // Remove menu when clicking elsewhere
         setTimeout(() => {

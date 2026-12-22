@@ -779,14 +779,14 @@ function setupUIEventListeners() {
         }
         
         // Ctrl/Cmd + Z: Undo
-        if ((event.ctrlKey || event.metaKey) && event.key === 'z' && !event.shiftKey) {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !event.shiftKey) {
             event.preventDefault();
             visualizer.undo();
         }
         
         // Ctrl/Cmd + Y or Ctrl/Cmd + Shift + Z: Redo
-        if (((event.ctrlKey || event.metaKey) && event.key === 'y') || 
-            ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key === 'z')) {
+        if (((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') || 
+            ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'z')) {
             event.preventDefault();
             visualizer.redo();
         }

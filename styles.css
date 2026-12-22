@@ -146,6 +146,27 @@ body {
     height: 100%;
 }
 
+.animation-result {
+    position: absolute;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: calc(100% - 32px);
+    padding: 12px 16px;
+    border: 1px solid #404040;
+    border-radius: 8px;
+    background: #2a2a2a;
+    color: #F5F5F5;
+    font-size: 14px;
+    line-height: 1.4;
+    pointer-events: none;
+}
+
+.animation-result:empty {
+    display: none;
+}
+
 /* Sidebar Styles */
 .sidebar {
     position: fixed;
@@ -286,7 +307,9 @@ body {
 }
 
 #create-from-structure-btn,
-#copy-current-btn {
+#copy-current-btn,
+#run-batch-test-btn,
+#clear-batch-btn {
     font-family: 'IBM Plex Sans', sans-serif;
     padding: 10px 16px;
     border: none;
@@ -300,7 +323,9 @@ body {
 }
 
 #create-from-structure-btn:hover,
-#copy-current-btn:hover {
+#copy-current-btn:hover,
+#run-batch-test-btn:hover,
+#clear-batch-btn:hover {
     background: #6bb3bf;
     transform: translateY(-1px);
 }
