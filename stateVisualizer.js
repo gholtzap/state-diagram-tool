@@ -872,21 +872,16 @@ class StateVisualizer {
 
     finishEditing() {
         if (this.editInput && this.editingTransition) {
-            const newValue = this.editInput.value.trim();
+            const symbols = this.editInput.value.split(',').map(s => s.trim()).filter(s => s !== '');
             
-            if (newValue !== '') {
+            if (symbols.length > 0) {
                 // Save state before making changes
                 this.saveState('edit transition');
                 
-                const symbols = newValue.split(',').map(s => s.trim()).filter(s => s !== '');
-                if (symbols.length > 0) {
-                    this.editingTransition.symbols = symbols;
-                    this.updateStatus(`Updated transition ${this.editingTransition.from.label} → ${this.editingTransition.to.label} to "${symbols.join(', ')}"`);
-                } else {
-                    this.editingTransition.symbols = ['a']; // Fallback
-                }
+                this.editingTransition.symbols = symbols;
+                this.updateStatus(`Updated transition ${this.editingTransition.from.label} → ${this.editingTransition.to.label} to "${symbols.join(', ')}"`);
             } else {
-                this.editingTransition.symbols = ['a']; // Fallback for empty input
+                this.updateStatus(`A transition needs at least one symbol. Kept "${this.editingTransition.symbols.join(', ')}"`);
             }
             
             this.cleanupEditor();
@@ -1649,12 +1644,22 @@ class StateVisualizer {
     // Programmatic diagram creation
     createFromStructure(structure) {
         try {
-            this.clear('load diagram');
-            
-            // Validate structure
-            if (!structure.states || !Array.isArray(structure.states)) {
+            // Check everything first, so a mistake leaves the current diagram alone
+            if (!structure || !Array.isArray(structure.states)) {
                 throw new Error('Structure must have a "states" array');
             }
+            const ids = new Set(structure.states.map((state, index) => state.id !== undefined ? state.id : index));
+            const transitions = Array.isArray(structure.transitions) ? structure.transitions : [];
+            for (const { from, to } of transitions) {
+                if (!ids.has(from)) {
+                    throw new Error(`From state with id ${from} not found`);
+                }
+                if (!ids.has(to)) {
+                    throw new Error(`To state with id ${to} not found`);
+                }
+            }
+            
+            this.clear('load diagram');
             
             // Create states
             this.states = structure.states.map((stateData, index) => {
@@ -1684,13 +1689,6 @@ class StateVisualizer {
                     const fromState = this.states.find(s => s.id === transData.from);
                     const toState = this.states.find(s => s.id === transData.to);
                     
-                    if (!fromState) {
-                        throw new Error(`From state with id ${transData.from} not found`);
-                    }
-                    if (!toState) {
-                        throw new Error(`To state with id ${transData.to} not found`);
-                    }
-                    
                     return {
                         from: fromState,
                         to: toState,
@@ -1714,6 +1712,7 @@ class StateVisualizer {
             return true;
             
         } catch (error) {
+            this.structureError = error.message;
             this.updateStatus(`Error creating diagram: ${error.message}`);
             return false;
         }
@@ -1884,9 +1883,12 @@ class StateVisualizer {
                     isAccepted = await this.testStringNFA(inputString);
                 }
                 
+                const alphabet = this.getAlphabet();
+                const unknown = [...inputString].find(symbol => !alphabet.includes(symbol));
                 results.push({
                     string: inputString,
                     accepted: isAccepted,
+                    note: unknown === undefined ? null : `No transition uses "${unknown}"`,
                     error: null
                 });
             } catch (error) {
@@ -1914,11 +1916,6 @@ class StateVisualizer {
             );
             
             if (!transition) {
-                // Check if this symbol exists anywhere in the DFA
-                const symbolExists = this.transitions.some(t => t.symbols.includes(symbol));
-                if (!symbolExists) {
-                    throw new Error(`Symbol '${symbol}' not in alphabet. Available symbols: ${this.getAlphabet().join(', ')}`);
-                }
                 return false; // No valid transition, reject
             }
             
@@ -1955,11 +1952,6 @@ class StateVisualizer {
             }
             
             if (nextStates.length === 0) {
-                // Check if this symbol exists anywhere in the NFA
-                const symbolExists = this.transitions.some(t => t.symbols.includes(symbol));
-                if (!symbolExists) {
-                    throw new Error(`Symbol '${symbol}' not in alphabet. Available symbols: ${this.getAlphabet().join(', ')}`);
-                }
                 return false; // No valid transitions, reject
             }
             
