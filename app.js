@@ -302,22 +302,15 @@ function setupBatchTestListeners() {
         runBatchTestBtn.addEventListener('click', async function() {
             const batchInput = sidebarContent.querySelector('#batch-input');
             const batchResults = sidebarContent.querySelector('#batch-results');
-            const inputText = batchInput.value.trim();
+            const inputText = batchInput.value;
             
-            if (!inputText) {
-                alert('Please enter test strings, one per line!');
+            if (inputText === '') {
+                alert('Please enter test strings, one per line! A blank line tests the empty string.');
                 return;
             }
             
-            // Parse input strings
-            const inputStrings = inputText.split('\n')
-                .map(s => s.trim())
-                .filter(s => s.length > 0);
-            
-            if (inputStrings.length === 0) {
-                alert('No valid test strings found!');
-                return;
-            }
+            // A line break at the very end finishes the last line; other blank lines are the empty string
+            const inputStrings = inputText.replace(/\n$/, '').split('\n').map(s => s.trim());
             
             // Disable button during testing
             this.disabled = true;
@@ -495,11 +488,6 @@ function setupUIEventListeners() {
     animateBtn.addEventListener('click', async function() {
         const inputString = document.getElementById('input-string').value;
         const automatonType = document.getElementById('automaton-type').value;
-        
-        if (!inputString.trim()) {
-            alert('Please enter a string to test!');
-            return;
-        }
         
         if (visualizer.states.length === 0) {
             alert('Please create a diagram first!');

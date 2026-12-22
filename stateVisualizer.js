@@ -43,10 +43,10 @@ class StateVisualizer {
         this.previewUpdateTimeout = null; // Throttle preview updates
         
         // Undo functionality
-        this.history = [];
-        this.historyIndex = -1;
+        this.undoStack = [];
+        this.redoStack = [];
         this.maxHistorySize = 50;
-        this.isUndoing = false; // Flag to prevent saving state during undo operations
+        this.stateBeforeDrag = null;
         
         // Hotkey transition creation
         this.quickTransitionFirstState = null;
@@ -62,9 +62,6 @@ class StateVisualizer {
         
         this.setupEventListeners();
         this.draw();
-        
-        // Save initial state for undo functionality
-        this.saveState('initial state');
     }
 
     setupEventListeners() {
@@ -92,6 +89,7 @@ class StateVisualizer {
             if (this.selectedElements.has(clickedState)) {
                 // Start group drag
                 this.isDragging = true;
+                this.stateBeforeDrag = this.captureState('move states');
                 this.dragState = clickedState;
                 this.dragOffset.x = x - clickedState.x;
                 this.dragOffset.y = y - clickedState.y;
@@ -105,6 +103,7 @@ class StateVisualizer {
                 }
                 this.selectedElements.add(clickedState);
                 this.isDragging = true;
+                this.stateBeforeDrag = this.captureState('move states');
                 this.dragState = clickedState;
                 this.dragOffset.x = x - clickedState.x;
                 this.dragOffset.y = y - clickedState.y;
@@ -170,7 +169,12 @@ class StateVisualizer {
         
         if (this.isDragging) {
             // Save state for undo (only if states actually moved)
-            this.saveState('move states');
+            const before = this.stateBeforeDrag;
+            const moved = this.states.length === before.states.length && this.states.some((s, i) => s.x !== before.states[i].x || s.y !== before.states[i].y);
+            if (moved) {
+                this.recordChange(before);
+            }
+            this.stateBeforeDrag = null;
             
             this.isDragging = false;
             this.dragState = null;
@@ -474,6 +478,8 @@ class StateVisualizer {
             const fromState = this.quickTransitionFirstState;
             const toState = clickedState;
             
+            this.saveState('add transition');
+            
             // Create the transition
             const transition = {
                 from: fromState,
@@ -497,7 +503,7 @@ class StateVisualizer {
         // Save state before making changes
         this.saveState('add state');
         
-        const stateId = this.states.length;
+        const stateId = this.nextStateId();
         const state = {
             id: stateId,
             label: `q${stateId}`,
@@ -518,6 +524,16 @@ class StateVisualizer {
         // Automatically exit "Add State" mode and reset button
         this.setMode('view');
         this.resetAddStateButton();
+    }
+
+    // First number above every existing id whose default label is also free
+    nextStateId() {
+        const labels = new Set(this.states.map(s => s.label));
+        let id = this.states.reduce((max, s) => Number.isInteger(s.id) ? Math.max(max, s.id) : max, -1) + 1;
+        while (labels.has(`q${id}`)) {
+            id++;
+        }
+        return id;
     }
 
     // Add state at current mouse position (for hotkey)
@@ -571,6 +587,41 @@ class StateVisualizer {
         return existingTransition ? true : false;
     }
 
+    // A straight line would hide this transition behind its opposite or another state
+    isCurved(transition) {
+        const { from, to } = transition;
+        if (transition.curved || this.transitions.some(t => t.from === to && t.to === from)) {
+            return true;
+        }
+        
+        const dx = to.x - from.x;
+        const dy = to.y - from.y;
+        const lengthSquared = dx * dx + dy * dy;
+        return this.states.some(state => {
+            if (state === from || state === to || lengthSquared === 0) return false;
+            const along = ((state.x - from.x) * dx + (state.y - from.y) * dy) / lengthSquared;
+            if (along <= 0 || along >= 1) return false;
+            return Math.hypot(from.x + along * dx - state.x, from.y + along * dy - state.y) < state.radius;
+        });
+    }
+
+    // Start, control and end points of a curve between the edges of two states
+    getCurve(from, to) {
+        const controlX = (from.x + to.x) / 2 + (to.y - from.y) * 0.3;
+        const controlY = (from.y + to.y) / 2 - (to.x - from.x) * 0.3;
+        const startAngle = Math.atan2(controlY - from.y, controlX - from.x);
+        const endAngle = Math.atan2(controlY - to.y, controlX - to.x);
+        
+        return {
+            startX: from.x + from.radius * Math.cos(startAngle),
+            startY: from.y + from.radius * Math.sin(startAngle),
+            controlX: controlX,
+            controlY: controlY,
+            endX: to.x + to.radius * Math.cos(endAngle),
+            endY: to.y + to.radius * Math.sin(endAngle)
+        };
+    }
+
     getStateAt(x, y) {
         return this.states.find(state => {
             const dx = x - state.x;
@@ -606,13 +657,13 @@ class StateVisualizer {
             const centerX = from.x;
             const centerY = from.y - from.radius - loopRadius;
             return { x: centerX, y: centerY - loopRadius - 15 };
-        } else if (transition.curved) {
-            // Curved transition
-            const dx = to.x - from.x;
-            const dy = to.y - from.y;
-            const controlX = (from.x + to.x) / 2 + dy * 0.3;
-            const controlY = (from.y + to.y) / 2 - dx * 0.3;
-            return { x: controlX, y: controlY - 10 };
+        } else if (this.isCurved(transition)) {
+            // Curved transition: the label sits on the middle of the curve
+            const { startX, startY, controlX, controlY, endX, endY } = this.getCurve(from, to);
+            return {
+                x: (startX + 2 * controlX + endX) / 4,
+                y: (startY + 2 * controlY + endY) / 4
+            };
         } else {
             // Straight transition
             const angle = Math.atan2(to.y - from.y, to.x - from.x);
@@ -955,7 +1006,7 @@ class StateVisualizer {
         if (from === to) {
             // Self-loop
             this.drawSelfLoop(transition, isAnimated);
-        } else if (transition.curved) {
+        } else if (this.isCurved(transition)) {
             this.drawCurvedTransition(transition, isAnimated);
         } else {
             this.drawStraightTransition(transition, isAnimated);
@@ -1001,22 +1052,7 @@ class StateVisualizer {
         const from = transition.from;
         const to = transition.to;
 
-        const dx = to.x - from.x;
-        const dy = to.y - from.y;
-        const distance = Math.sqrt(dx * dx + dy * dy);
-        
-        // Control point for curve
-        const controlX = (from.x + to.x) / 2 + dy * 0.3;
-        const controlY = (from.y + to.y) / 2 - dx * 0.3;
-
-        // Calculate start and end points on circle boundaries
-        const startAngle = Math.atan2(controlY - from.y, controlX - from.x);
-        const endAngle = Math.atan2(controlY - to.y, controlX - to.x) + Math.PI;
-        
-        const startX = from.x + from.radius * Math.cos(startAngle);
-        const startY = from.y + from.radius * Math.sin(startAngle);
-        const endX = to.x + to.radius * Math.cos(endAngle);
-        const endY = to.y + to.radius * Math.sin(endAngle);
+        const { startX, startY, controlX, controlY, endX, endY } = this.getCurve(from, to);
 
         // Set colors based on animation state
         const lineColor = isAnimated ? '#57a0ab' : '#F5F5F5';
@@ -1036,7 +1072,8 @@ class StateVisualizer {
         this.drawArrowHead(endX, endY, arrowAngle, lineColor, lineWidth);
 
         // Label
-        this.drawTransitionLabel(transition, controlX, controlY - 10);
+        const labelPos = this.getTransitionLabelPosition(transition);
+        this.drawTransitionLabel(transition, labelPos.x, labelPos.y);
     }
 
     drawSelfLoop(transition, isAnimated = false) {
@@ -1125,13 +1162,14 @@ class StateVisualizer {
     }
 
     async animateDFA(inputString) {
+        const name = inputString === '' ? 'ε (empty)' : `"${inputString}"`;
         let currentState = this.startState;
         if (!currentState) {
             this.updateStatus('No start state defined!');
             return;
         }
 
-        this.updateStatus(`Processing string "${inputString}" with DFA...`);
+        this.updateStatus(`Processing string ${name} with DFA...`);
         this.animationPath = [currentState];
         
         for (let i = 0; i < inputString.length; i++) {
@@ -1160,23 +1198,29 @@ class StateVisualizer {
             this.animationPath = [currentState];
         }
         
+        if (inputString === '') {
+            this.draw();
+            await this.sleep(this.animationSpeed);
+        }
+        
         // Check if final state is accepting
         const isAccepted = currentState.isAccept;
         this.updateStatus(
             isAccepted 
-                ? `✅ String "${inputString}" accepted! Ended in accept state ${currentState.label}` 
-                : `❌ String "${inputString}" rejected! Ended in non-accept state ${currentState.label}`
+                ? `✅ String ${name} accepted! Ended in accept state ${currentState.label}` 
+                : `❌ String ${name} rejected! Ended in non-accept state ${currentState.label}`
         );
     }
 
     async animateNFA(inputString) {
+        const name = inputString === '' ? 'ε (empty)' : `"${inputString}"`;
         let currentStates = new Set([this.startState]);
         if (!this.startState) {
             this.updateStatus('No start state defined!');
             return;
         }
 
-        this.updateStatus(`Processing string "${inputString}" with NFA...`);
+        this.updateStatus(`Processing string ${name} with NFA...`);
         
         // Add ε-closure of start state
         currentStates = this.epsilonClosure(currentStates);
@@ -1208,12 +1252,17 @@ class StateVisualizer {
             this.animationPath = Array.from(currentStates);
         }
         
+        if (inputString === '') {
+            this.draw();
+            await this.sleep(this.animationSpeed);
+        }
+        
         // Check if any final state is accepting
         const isAccepted = Array.from(currentStates).some(state => state.isAccept);
         this.updateStatus(
             isAccepted 
-                ? `✅ String "${inputString}" accepted! At least one final state is accepting` 
-                : `❌ String "${inputString}" rejected! No final state is accepting`
+                ? `✅ String ${name} accepted! At least one final state is accepting` 
+                : `❌ String ${name} rejected! No final state is accepting`
         );
     }
 
@@ -1254,9 +1303,9 @@ class StateVisualizer {
         this.updateStatus(`Mode: ${mode}`);
     }
 
-    clear() {
+    clear(action = 'clear diagram') {
         // Save state before clearing
-        this.saveState('clear diagram');
+        this.saveState(action);
         
         this.states = [];
         this.transitions = [];
@@ -1466,10 +1515,7 @@ class StateVisualizer {
     // Programmatic diagram creation
     createFromStructure(structure) {
         try {
-            // Save state before making changes
-            this.saveState('load diagram');
-            
-            this.clear();
+            this.clear('load diagram');
             
             // Validate structure
             if (!structure.states || !Array.isArray(structure.states)) {
@@ -1982,7 +2028,7 @@ class StateVisualizer {
         ctx.font = '14px "IBM Plex Sans", Arial, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(`q${this.states.length}`, x, y);
+        ctx.fillText(`q${this.nextStateId()}`, x, y);
         
         // Small "S" indicator
         ctx.fillStyle = 'rgba(87, 160, 171, 0.8)';
@@ -2063,10 +2109,8 @@ class StateVisualizer {
     }
 
     // Undo functionality methods
-    saveState(action = 'action') {
-        if (this.isUndoing) return; // Don't save state during undo operations
-        
-        const currentState = {
+    captureState(action) {
+        return {
             states: this.states.map(s => ({
                 id: s.id,
                 label: s.label,
@@ -2084,55 +2128,46 @@ class StateVisualizer {
             })),
             startStateId: this.startState ? this.startState.id : null,
             acceptStateIds: Array.from(this.acceptStates).map(s => s.id),
-            action: action,
-            timestamp: Date.now()
+            action: action
         };
-        
-        // Remove any history after current index (for when we undo then do new action)
-        this.history = this.history.slice(0, this.historyIndex + 1);
-        
-        // Add new state
-        this.history.push(currentState);
-        this.historyIndex++;
-        
-        // Limit history size
-        if (this.history.length > this.maxHistorySize) {
-            this.history.shift();
-            this.historyIndex--;
+    }
+
+    // Call this before a change. Undo returns to the diagram as it was here.
+    saveState(action = 'action') {
+        this.recordChange(this.captureState(action));
+    }
+
+    recordChange(stateBeforeChange) {
+        this.undoStack.push(stateBeforeChange);
+        this.redoStack = [];
+        if (this.undoStack.length > this.maxHistorySize) {
+            this.undoStack.shift();
         }
     }
 
     undo() {
-        if (this.historyIndex <= 0) {
+        const previousState = this.undoStack.pop();
+        if (!previousState) {
             this.updateStatus('Nothing to undo');
             return false;
         }
         
-        this.isUndoing = true;
-        this.historyIndex--;
-        const previousState = this.history[this.historyIndex];
-        
+        this.redoStack.push(this.captureState(previousState.action));
         this.restoreState(previousState);
         this.updateStatus(`Undid: ${previousState.action}`);
-        
-        this.isUndoing = false;
         return true;
     }
 
     redo() {
-        if (this.historyIndex >= this.history.length - 1) {
+        const nextState = this.redoStack.pop();
+        if (!nextState) {
             this.updateStatus('Nothing to redo');
             return false;
         }
         
-        this.isUndoing = true;
-        this.historyIndex++;
-        const nextState = this.history[this.historyIndex];
-        
+        this.undoStack.push(this.captureState(nextState.action));
         this.restoreState(nextState);
         this.updateStatus(`Redid: ${nextState.action}`);
-        
-        this.isUndoing = false;
         return true;
     }
 
@@ -2143,6 +2178,9 @@ class StateVisualizer {
         this.startState = null;
         this.acceptStates.clear();
         this.selectedElements.clear();
+        this.selectedStates = [];
+        this.quickTransitionFirstState = null;
+        this.isQuickTransitionMode = false;
         
         // Restore states
         this.states = savedState.states.map(s => ({
@@ -2179,11 +2217,11 @@ class StateVisualizer {
     }
 
     canUndo() {
-        return this.historyIndex > 0;
+        return this.undoStack.length > 0;
     }
 
     canRedo() {
-        return this.historyIndex < this.history.length - 1;
+        return this.redoStack.length > 0;
     }
 
     // Coordinate transformation methods
