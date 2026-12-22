@@ -228,6 +228,8 @@ function setupModals() {
                         
                         // Clear the input after successful creation
                         structureInput.value = '';
+                    } else {
+                        alert('Could not create the diagram: ' + visualizer.structureError);
                     }
                 } catch (error) {
                     alert('Invalid JSON structure: ' + error.message);
@@ -458,15 +460,23 @@ function displayBatchResults(container, results) {
             <h5>Detailed Results</h5>
     `;
     
+    const escapeHtml = text => {
+        const span = document.createElement('span');
+        span.textContent = text;
+        return span.innerHTML;
+    };
+    
     results.forEach(result => {
         const resultClass = result.accepted && !result.error ? 'accepted' : 'rejected';
         const resultText = result.error ? 'ERROR' : (result.accepted ? 'ACCEPTED' : 'REJECTED');
+        const reason = result.error || result.note;
         const displayString = result.string === '' ? '(empty string)' : result.string;
         
         html += `
             <div class="test-result ${resultClass}">
-                <span class="string">"${displayString}"</span>
+                <span class="string">"${escapeHtml(displayString)}"</span>
                 <span class="result">${resultText}</span>
+                ${reason ? `<span class="reason">${escapeHtml(reason)}</span>` : ''}
             </div>
         `;
     });
