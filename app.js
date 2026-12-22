@@ -550,12 +550,8 @@ function setupUIEventListeners() {
     addStateBtn.addEventListener('click', function() {
         if (visualizer.mode === 'addState') {
             visualizer.setMode('view');
-            this.textContent = '➕ Add State';
-            this.style.background = '#57a0ab';
         } else {
             visualizer.setMode('addState');
-            this.textContent = '✅ Click Canvas';
-            this.style.background = '#6bb3bf';
         }
     });
 
@@ -564,12 +560,8 @@ function setupUIEventListeners() {
     addTransitionBtn.addEventListener('click', function() {
         if (visualizer.mode === 'addTransition') {
             visualizer.setMode('view');
-            this.textContent = '↗️ Add Transition';
-            this.style.background = '#57a0ab';
         } else {
             visualizer.setMode('addTransition');
-            this.textContent = '🔗 Select States';
-            this.style.background = '#6bb3bf';
         }
     });
 
@@ -578,7 +570,6 @@ function setupUIEventListeners() {
     clearBtn.addEventListener('click', function() {
         if (confirm('Are you sure you want to clear the entire diagram?')) {
             visualizer.clear();
-            resetButtons();
         }
     });
 
@@ -596,7 +587,6 @@ function setupUIEventListeners() {
                 const success = visualizer.loadTemplate(templateName);
                 console.log('Template load result:', success);
                 if (success) {
-                    resetButtons();
                     
                     // Update batch test info if sidebar is open
                     updateCurrentDFAInfo();
@@ -719,7 +709,7 @@ function setupUIEventListeners() {
         }
         
         // S key: Add State at mouse position
-        if (event.key === 's' || event.key === 'S') {
+        if (!event.ctrlKey && !event.metaKey && (event.key === 's' || event.key === 'S')) {
             event.preventDefault();
             visualizer.addStateAtMouse();
         }
@@ -799,7 +789,6 @@ function setupUIEventListeners() {
                 visualizer.updateStatus('Selection cleared');
             } else {
                 visualizer.setMode('view');
-                resetButtons();
             }
         }
     });
@@ -813,17 +802,6 @@ function setupUIEventListeners() {
             visualizer.draw();
         }, 250);
     });
-}
-
-function resetButtons() {
-    const addStateBtn = document.getElementById('add-state-btn');
-    const addTransitionBtn = document.getElementById('add-transition-btn');
-    
-    addStateBtn.textContent = '➕ Add State';
-    addStateBtn.style.background = '#57a0ab';
-    
-    addTransitionBtn.textContent = '↗️ Add Transition';
-    addTransitionBtn.style.background = '#57a0ab';
 }
 
 function createImportFunctionality() {
@@ -841,7 +819,6 @@ function createImportFunctionality() {
             reader.onload = function(e) {
                 try {
                     visualizer.importFromJSON(e.target.result);
-                    resetButtons();
                 } catch (error) {
                     alert('Error importing file: ' + error.message);
                 }

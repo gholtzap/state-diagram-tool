@@ -492,6 +492,7 @@ class StateVisualizer {
                     this.addTransition();
                     this.selectedStates = [];
                     this.mode = 'view';
+                    this.updateModeButtons();
                 }
             }
         } else if (this.mode === 'view') {
@@ -619,9 +620,8 @@ class StateVisualizer {
         this.states.push(state);
         this.updateStatus(`Added state ${state.label}`);
         
-        // Automatically exit "Add State" mode and reset button
+        // Automatically exit "Add State" mode
         this.setMode('view');
-        this.resetAddStateButton();
     }
 
     // First number above every existing id whose default label is also free
@@ -648,12 +648,17 @@ class StateVisualizer {
         return true;
     }
 
-    resetAddStateButton() {
-        const addStateBtn = document.getElementById('add-state-btn');
-        if (addStateBtn) {
-            addStateBtn.textContent = '➕ Add State';
-            addStateBtn.style.background = '#57a0ab';
-        }
+    // Make the toolbar buttons match the current mode
+    updateModeButtons() {
+        const show = (id, active, activeText, text) => {
+            const button = document.getElementById(id);
+            if (button) {
+                button.textContent = active ? activeText : text;
+                button.style.background = active ? '#6bb3bf' : '#57a0ab';
+            }
+        };
+        show('add-state-btn', this.mode === 'addState', '✅ Click Canvas', '➕ State');
+        show('add-transition-btn', this.mode === 'addTransition', '🔗 Select States', '↗️ Transition');
     }
 
     addTransition() {
@@ -807,9 +812,8 @@ class StateVisualizer {
         this.editInput.style.outline = 'none';
         
         // Position the input over the canvas
-        const canvasRect = this.canvas.getBoundingClientRect();
-        const inputX = canvasRect.left + (x * canvasRect.width / this.canvas.width) - 25;
-        const inputY = canvasRect.top + (y * canvasRect.height / this.canvas.height) - 12;
+        const inputX = this.worldToPage(x, y).x - 25;
+        const inputY = this.worldToPage(x, y).y - 12;
         
         this.editInput.style.left = inputX + 'px';
         this.editInput.style.top = inputY + 'px';
@@ -860,9 +864,8 @@ class StateVisualizer {
             this.editInput.style.width = width + 'px';
             
             // Recenter the input
-            const canvasRect = this.canvas.getBoundingClientRect();
             const labelPos = this.getTransitionLabelPosition(this.editingTransition);
-            const inputX = canvasRect.left + (labelPos.x * canvasRect.width / this.canvas.width) - (width / 2);
+            const inputX = this.worldToPage(labelPos.x, labelPos.y).x - (width / 2);
             this.editInput.style.left = inputX + 'px';
         }
     }
@@ -1396,6 +1399,7 @@ class StateVisualizer {
     // Utility methods
     setMode(mode) {
         this.mode = mode;
+        this.updateModeButtons();
         this.selectedStates = [];
         
         // Reset quick transition mode when changing modes
@@ -1416,6 +1420,7 @@ class StateVisualizer {
         this.selectedStates = [];
         this.selectedElements.clear();
         this.mode = 'view';
+        this.updateModeButtons();
         this.draw();
         this.updateStatus('Diagram cleared');
     }
@@ -1993,9 +1998,8 @@ class StateVisualizer {
         this.stateEditInput.style.outline = 'none';
         
         // Position the input over the state
-        const canvasRect = this.canvas.getBoundingClientRect();
-        const inputX = canvasRect.left + (x * canvasRect.width / this.canvas.width) - 30;
-        const inputY = canvasRect.top + (y * canvasRect.height / this.canvas.height) - 12;
+        const inputX = this.worldToPage(x, y).x - 30;
+        const inputY = this.worldToPage(x, y).y - 12;
         
         this.stateEditInput.style.left = inputX + 'px';
         this.stateEditInput.style.top = inputY + 'px';
@@ -2046,8 +2050,7 @@ class StateVisualizer {
             this.stateEditInput.style.width = width + 'px';
             
             // Recenter the input
-            const canvasRect = this.canvas.getBoundingClientRect();
-            const inputX = canvasRect.left + (this.editingState.x * canvasRect.width / this.canvas.width) - (width / 2);
+            const inputX = this.worldToPage(this.editingState.x, this.editingState.y).x - (width / 2);
             this.stateEditInput.style.left = inputX + 'px';
         }
     }
@@ -2369,6 +2372,16 @@ class StateVisualizer {
         return {
             x: worldX * this.zoom + this.panOffset.x,
             y: worldY * this.zoom + this.panOffset.y
+        };
+    }
+
+    // Where a point in the diagram appears on the page, at any zoom or pan
+    worldToPage(worldX, worldY) {
+        const rect = this.canvas.getBoundingClientRect();
+        const screen = this.worldToScreen(worldX, worldY);
+        return {
+            x: rect.left + window.scrollX + screen.x * rect.width / this.canvas.width,
+            y: rect.top + window.scrollY + screen.y * rect.height / this.canvas.height
         };
     }
 
