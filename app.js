@@ -4,6 +4,7 @@ let visualizer;
 document.addEventListener('DOMContentLoaded', function() {
     // Initialize the state visualizer
     visualizer = new StateVisualizer('diagram-canvas');
+    visualizer.onDraw = updateCurrentDFAInfo;
     
     // Set up canvas resizing
     setupCanvasResizing();
@@ -135,14 +136,10 @@ function setupToolbarCollapse() {
         
         if (toolbar.classList.contains('collapsed')) {
             collapseBtn.textContent = '▼';
-            collapseBtn.style.position = 'fixed';
-            collapseBtn.style.top = '8px';
-            collapseBtn.style.left = '16px';
-            collapseBtn.style.zIndex = '1001';
+            collapseBtn.setAttribute('aria-label', 'Show toolbar');
         } else {
             collapseBtn.textContent = '▲';
-            collapseBtn.style.position = 'static';
-            collapseBtn.style.zIndex = 'auto';
+            collapseBtn.setAttribute('aria-label', 'Hide toolbar');
         }
     });
 }
@@ -329,9 +326,8 @@ function setupBatchTestListeners() {
                 displayBatchResults(batchResults, results);
                 
                 // Update status
-                const passed = results.filter(r => r.accepted).length;
-                const failed = results.length - passed;
-                visualizer.updateStatus(`Batch test completed: ${passed} passed, ${failed} failed`);
+                const { accepted, rejected, errors } = countBatchResults(results);
+                visualizer.updateStatus(`Batch test completed: ${accepted} accepted, ${rejected} rejected` + (errors > 0 ? `, ${errors} errors` : ''));
                 
             } catch (error) {
                 alert('Batch test error: ' + error.message);
@@ -433,9 +429,14 @@ function showBatchProgress(container, totalTests) {
     `;
 }
 
+function countBatchResults(results) {
+    const errors = results.filter(r => r.error).length;
+    const accepted = results.filter(r => r.accepted && !r.error).length;
+    return { accepted, rejected: results.length - accepted - errors, errors };
+}
+
 function displayBatchResults(container, results) {
-    const passed = results.filter(r => r.accepted && !r.error).length;
-    const failed = results.filter(r => !r.accepted || r.error).length;
+    const { accepted, rejected, errors } = countBatchResults(results);
     const total = results.length;
     
     let html = `
@@ -446,14 +447,18 @@ function displayBatchResults(container, results) {
                     <span class="number">${total}</span>
                     <span class="label">Total</span>
                 </div>
-                <div class="batch-stat passed">
-                    <span class="number">${passed}</span>
-                    <span class="label">Passed</span>
+                <div class="batch-stat accepted">
+                    <span class="number">${accepted}</span>
+                    <span class="label">Accepted</span>
                 </div>
-                <div class="batch-stat failed">
-                    <span class="number">${failed}</span>
-                    <span class="label">Failed</span>
+                <div class="batch-stat rejected">
+                    <span class="number">${rejected}</span>
+                    <span class="label">Rejected</span>
                 </div>
+                ${errors > 0 ? `<div class="batch-stat rejected">
+                    <span class="number">${errors}</span>
+                    <span class="label">Errors</span>
+                </div>` : ''}
             </div>
         </div>
         <div class="batch-details">
