@@ -241,18 +241,21 @@ class StateVisualizer {
         }
     }
 
+    // The browser sends a click after a drag. It must not add a state.
+    ignoreNextClick() {
+        this.justFinishedSelection = true;
+        setTimeout(() => {
+            this.justFinishedSelection = false;
+        }, 50);
+    }
+
     handleMouseUp(event) {
         if (this.isRectangleSelecting) {
             // Only perform selection if we actually dragged
             if (this.dragStarted) {
                 // Finish rectangle selection
                 this.finishRectangleSelection();
-                this.justFinishedSelection = true; // Set flag to prevent immediate state creation
-                
-                // Clear the flag after a short delay
-                setTimeout(() => {
-                    this.justFinishedSelection = false;
-                }, 50);
+                this.ignoreNextClick();
             } else {
                 // Not enough movement - treat as a click, clear selection if not holding Ctrl
                 if (!event.ctrlKey) {
@@ -273,6 +276,7 @@ class StateVisualizer {
             const moved = this.states.length === before.states.length && this.states.some((s, i) => s.x !== before.states[i].x || s.y !== before.states[i].y);
             if (moved) {
                 this.recordChange(before);
+                this.ignoreNextClick();
             }
             this.stateBeforeDrag = null;
             
@@ -359,16 +363,19 @@ class StateVisualizer {
             const deltaX = x - this.lastMousePos.x;
             const deltaY = y - this.lastMousePos.y;
             
+            const topLeft = this.screenToWorld(0, 0);
+            const bottomRight = this.screenToWorld(this.canvas.width, this.canvas.height);
+            
             // Move all selected states
             for (const element of this.selectedElements) {
                 if (element.x !== undefined && element.y !== undefined) { // It's a state
                     const newX = element.x + deltaX;
                     const newY = element.y + deltaY;
                     
-                    // Keep state within canvas bounds
+                    // Keep the state in view, without pulling in one that is already outside
                     const margin = element.radius;
-                    element.x = Math.max(margin, Math.min(this.canvas.width - margin, newX));
-                    element.y = Math.max(margin, Math.min(this.canvas.height - margin, newY));
+                    element.x = Math.max(Math.min(topLeft.x + margin, element.x), Math.min(Math.max(bottomRight.x - margin, element.x), newX));
+                    element.y = Math.max(Math.min(topLeft.y + margin, element.y), Math.min(Math.max(bottomRight.y - margin, element.y), newY));
                 }
             }
             
@@ -1248,20 +1255,30 @@ class StateVisualizer {
         
         this.showAnimationResult('');
         this.isAnimating = true;
+        const run = this.animationRun = {};
         this.currentAnimationStep = 0;
         this.animationPath = [];
         
         if (automatonType === 'dfa') {
-            await this.animateDFA(inputString);
+            await this.animateDFA(inputString, run);
         } else {
-            await this.animateNFA(inputString);
+            await this.animateNFA(inputString, run);
         }
         
-        this.isAnimating = false;
-        this.draw();
+        if (this.animationRun === run) {
+            this.stopAnimation();
+            this.draw();
+        }
     }
 
-    async animateDFA(inputString) {
+    // Call this before the diagram changes. The run belongs to the old diagram.
+    stopAnimation() {
+        this.animationRun = null;
+        this.isAnimating = false;
+        this.currentAnimationTransition = null;
+    }
+
+    async animateDFA(inputString, run) {
         const name = inputString === '' ? 'ε (empty)' : `"${inputString}"`;
         let currentState = this.startState;
         if (!currentState) {
@@ -1278,6 +1295,7 @@ class StateVisualizer {
             // Highlight current state
             this.draw();
             await this.sleep(this.animationSpeed);
+            if (this.animationRun !== run) return;
             
             // Find transition
             const transition = this.transitions.find(t => 
@@ -1293,6 +1311,7 @@ class StateVisualizer {
             this.currentAnimationTransition = transition;
             this.draw();
             await this.sleep(this.animationSpeed);
+            if (this.animationRun !== run) return;
             
             currentState = transition.to;
             this.animationPath = [currentState];
@@ -1301,6 +1320,7 @@ class StateVisualizer {
         if (inputString === '') {
             this.draw();
             await this.sleep(this.animationSpeed);
+            if (this.animationRun !== run) return;
         }
         
         // Check if final state is accepting
@@ -1312,7 +1332,7 @@ class StateVisualizer {
         );
     }
 
-    async animateNFA(inputString) {
+    async animateNFA(inputString, run) {
         const name = inputString === '' ? 'ε (empty)' : `"${inputString}"`;
         let currentStates = new Set([this.startState]);
         if (!this.startState) {
@@ -1332,6 +1352,7 @@ class StateVisualizer {
             // Highlight current states
             this.draw();
             await this.sleep(this.animationSpeed);
+            if (this.animationRun !== run) return;
             
             // Find all possible transitions
             const nextStates = new Set();
@@ -1355,6 +1376,7 @@ class StateVisualizer {
         if (inputString === '') {
             this.draw();
             await this.sleep(this.animationSpeed);
+            if (this.animationRun !== run) return;
         }
         
         // Check if any final state is accepting
@@ -2264,6 +2286,7 @@ class StateVisualizer {
     }
 
     recordChange(stateBeforeChange) {
+        this.stopAnimation();
         this.showAnimationResult('');
         this.undoStack.push(stateBeforeChange);
         this.redoStack = [];
@@ -2299,6 +2322,7 @@ class StateVisualizer {
     }
 
     restoreState(savedState) {
+        this.stopAnimation();
         this.showAnimationResult('');
         // Clear current state
         this.states = [];
