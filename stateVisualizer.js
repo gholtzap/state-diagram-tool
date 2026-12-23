@@ -1025,6 +1025,8 @@ class StateVisualizer {
             this.drawStatePreview();
         }
         this.ctx.restore();
+
+        if (this.onDraw) this.onDraw();
     }
 
     drawState(state) {
