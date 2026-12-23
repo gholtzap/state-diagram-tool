@@ -1712,11 +1712,13 @@ class StateVisualizer {
                 this.transitions = structure.transitions.map(transData => {
                     const fromState = this.states.find(s => s.id === transData.from);
                     const toState = this.states.find(s => s.id === transData.to);
+                    // Inputs are matched as text, so 0 and 1 must become '0' and '1'
+                    const symbols = [transData.symbols ?? 'a'].flat().map(String);
                     
                     return {
                         from: fromState,
                         to: toState,
-                        symbols: Array.isArray(transData.symbols) ? transData.symbols : [transData.symbols || 'a'],
+                        symbols,
                         curved: transData.curved !== undefined ? transData.curved : 
                                (fromState === toState ? true : this.calculateCurve(fromState, toState))
                     };

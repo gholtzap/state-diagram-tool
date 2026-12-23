@@ -723,32 +723,35 @@ function setupUIEventListeners() {
             return;
         }
         
+        // Leave combinations such as Ctrl+F and Ctrl+Plus to the browser
+        const hasModifier = event.ctrlKey || event.metaKey || event.altKey;
+        
         // S key: Add State at mouse position
-        if (!event.ctrlKey && !event.metaKey && (event.key === 's' || event.key === 'S')) {
+        if (!hasModifier && (event.key === 's' || event.key === 'S')) {
             event.preventDefault();
             visualizer.addStateAtMouse();
         }
         
         // Plus/Equals key: Zoom In
-        if (event.key === '+' || event.key === '=') {
+        if (!hasModifier && (event.key === '+' || event.key === '=')) {
             event.preventDefault();
             visualizer.zoomIn();
         }
         
         // Minus key: Zoom Out
-        if (event.key === '-' || event.key === '_') {
+        if (!hasModifier && (event.key === '-' || event.key === '_')) {
             event.preventDefault();
             visualizer.zoomOut();
         }
         
         // 0 key: Reset Zoom
-        if (event.key === '0') {
+        if (!hasModifier && event.key === '0') {
             event.preventDefault();
             visualizer.resetZoom();
         }
         
         // F key: Fit to View
-        if (event.key === 'f' || event.key === 'F') {
+        if (!hasModifier && (event.key === 'f' || event.key === 'F')) {
             event.preventDefault();
             visualizer.fitToView();
         }
